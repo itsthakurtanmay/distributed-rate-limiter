@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: abuse-detection-service
+  data:
+    redis:
+      cluster:
+        nodes:
+          - redis-node-1:7001
+          - redis-node-2:7002
+          - redis-node-3:7003
+        max-redirects: 3
+      timeout: 200ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka-1:9092,kafka-2:9092,kafka-3:9092}
+    consumer:
+      group-id: abuse-detection-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: latest
+      enable-auto-commit: false   # Manual ack — we control commit after processing
+      max-poll-records: 500       # Process up to 500 events per poll
+      properties:
+        max.poll.interval.ms: 30000
+        session.timeout.ms: 10000
+    listener:
+      ack-mode: manual_immediate  # Ack immediately after processing each record
+
+server:
+  port: 8082
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus,info
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+logging:
+  level:
+    com.ratelimiter: INFO
+  pattern:
+    console: '{"timestamp":"%d{ISO8601}","level":"%p","service":"abuse-detection","logger":"%c{1}","message":"%m"}%n'
+
+app:
+  abuse:
+    # Kafka consumer lag thresholds
+    lag-alert-threshold: 10000
+    lag-degraded-threshold: 100000
+    # Block durations
+    default-block-hours: 1
+    fingerprint-block-days: 7

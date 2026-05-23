@@ -1,0 +1,228 @@
+version: "3.9"
+
+# Distributed Rate Limiter — Local Development Stack
+# Starts: Redis Cluster (6 nodes), Kafka (3 brokers), etcd, Prometheus, Grafana
+#
+# Usage:
+#   docker compose up -d
+#   Wait ~30s for Redis cluster to form
+#   curl http://localhost:8080/health  # gateway
+#   curl http://localhost:9090         # Prometheus
+#   open http://localhost:3000         # Grafana (admin/admin)
+
+networks:
+  rate-limiter-net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  etcd_data:
+
+services:
+
+  # ─────────────────────────────────────
+  # Redis Cluster — 6 nodes (3 primary + 3 replica)
+  # Hash-slot sharding: all tenant keys co-located via {tenantId} hash tags
+  # ─────────────────────────────────────
+  redis-node-1:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7001 --cluster-announce-ip redis-node-1
+    ports: ["7001:7001", "17001:17001"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7001", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-node-2:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7002 --cluster-announce-ip redis-node-2
+    ports: ["7002:7002", "17002:17002"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+
+  redis-node-3:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7003 --cluster-announce-ip redis-node-3
+    ports: ["7003:7003", "17003:17003"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+
+  redis-node-4:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7004 --cluster-announce-ip redis-node-4
+    ports: ["7004:7004", "17004:17004"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+
+  redis-node-5:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7005 --cluster-announce-ip redis-node-5
+    ports: ["7005:7005", "17005:17005"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+
+  redis-node-6:
+    image: redis:7.2-alpine
+    command: redis-server /etc/redis/redis.conf --port 7006 --cluster-announce-ip redis-node-6
+    ports: ["7006:7006", "17006:17006"]
+    volumes: ["./infra/redis/redis.conf:/etc/redis/redis.conf"]
+    networks: [rate-limiter-net]
+
+  # Initializes the cluster topology after all nodes are up
+  redis-cluster-init:
+    image: redis:7.2-alpine
+    depends_on:
+      redis-node-1:
+        condition: service_healthy
+    command: >
+      sh -c "sleep 5 &&
+      redis-cli --cluster create
+      redis-node-1:7001 redis-node-2:7002 redis-node-3:7003
+      redis-node-4:7004 redis-node-5:7005 redis-node-6:7006
+      --cluster-replicas 1 --cluster-yes"
+    networks: [rate-limiter-net]
+    restart: "no"
+
+  # ─────────────────────────────────────
+  # Kafka — 3 brokers with KRaft (no ZooKeeper)
+  # Topics: rate-events (12 partitions), abuse-signals (6 partitions), config-updates (3 partitions)
+  # ─────────────────────────────────────
+  kafka-1:
+    image: confluentinc/cp-kafka:7.6.0
+    hostname: kafka-1
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_LOG_RETENTION_HOURS: 24
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - "./infra/kafka/kraft-1:/var/lib/kafka/data"
+    networks: [rate-limiter-net]
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka-1:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka-2:
+    image: confluentinc/cp-kafka:7.6.0
+    hostname: kafka-2
+    ports: ["9093:9092"]
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - "./infra/kafka/kraft-2:/var/lib/kafka/data"
+    networks: [rate-limiter-net]
+
+  kafka-3:
+    image: confluentinc/cp-kafka:7.6.0
+    hostname: kafka-3
+    ports: ["9094:9092"]
+    environment:
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - "./infra/kafka/kraft-3:/var/lib/kafka/data"
+    networks: [rate-limiter-net]
+
+  # Creates Kafka topics with correct partition counts
+  kafka-setup:
+    image: confluentinc/cp-kafka:7.6.0
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+    command: >
+      sh -c "
+      kafka-topics --create --if-not-exists --bootstrap-server kafka-1:9092
+        --topic rate-events --partitions 12 --replication-factor 3 &&
+      kafka-topics --create --if-not-exists --bootstrap-server kafka-1:9092
+        --topic abuse-signals --partitions 6 --replication-factor 3 &&
+      kafka-topics --create --if-not-exists --bootstrap-server kafka-1:9092
+        --topic config-updates --partitions 3 --replication-factor 3 &&
+      echo 'Kafka topics created'"
+    networks: [rate-limiter-net]
+    restart: "no"
+
+  # ─────────────────────────────────────
+  # etcd — config hot-reload store
+  # ─────────────────────────────────────
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.11
+    hostname: etcd
+    ports: ["2379:2379", "2380:2380"]
+    command:
+      - etcd
+      - --name=etcd-node-1
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --initial-cluster=etcd-node-1=http://etcd:2380
+    volumes:
+      - etcd_data:/etcd-data
+    networks: [rate-limiter-net]
+    healthcheck:
+      test: ["CMD", "etcdctl", "--endpoints=http://localhost:2379", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────
+  # Prometheus + Grafana
+  # ─────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.50.1
+    ports: ["9090:9090"]
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=7d'
+    networks: [rate-limiter-net]
+
+  grafana:
+    image: grafana/grafana:10.2.4
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning
+    networks: [rate-limiter-net]
+    depends_on: [prometheus]

@@ -1,0 +1,77 @@
+spring:
+  application:
+    name: gateway-service
+
+  cloud:
+    gateway:
+      # Global timeouts
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 10s
+      routes:
+        # Example: route all /api/v1/** to downstream service
+        - id: api-route
+          uri: ${DOWNSTREAM_SERVICE_URL:http://downstream-service:8090}
+          predicates:
+            - Path=/api/v1/**
+          filters:
+            - StripPrefix=1
+        # Health check passthrough — no rate limiting
+        - id: health-route
+          uri: http://localhost:${server.port}
+          predicates:
+            - Path=/health,/actuator/health
+
+  # Redis for blocklist (reactive)
+  data:
+    redis:
+      cluster:
+        nodes:
+          - redis-node-1:7001
+          - redis-node-2:7002
+          - redis-node-3:7003
+        max-redirects: 3
+      timeout: 100ms
+      lettuce:
+        pool:
+          max-active: 16
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka-1:9092,kafka-2:9092,kafka-3:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: "1"                   # Leader ack only — throughput over durability for events
+      retries: 3
+      properties:
+        linger.ms: 5              # Batch for 5ms to improve throughput
+        batch.size: 16384
+        max.block.ms: 100         # Don't block gateway more than 100ms if Kafka is slow
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus,info
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: ${spring.application.name}
+      region: ${REGION:us-east-1}
+
+logging:
+  level:
+    com.ratelimiter: INFO
+    org.springframework.cloud.gateway: INFO
+  pattern:
+    console: '{"timestamp":"%d{ISO8601}","level":"%p","service":"gateway","logger":"%c{1}","message":"%m"}%n'
+
+app:
+  region: ${REGION:us-east-1}
+  rate-limiter-service:
+    url: ${RATE_LIMITER_SERVICE_URL:http://rate-limiter-service:8081}

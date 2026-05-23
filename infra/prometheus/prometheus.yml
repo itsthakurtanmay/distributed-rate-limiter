@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'rate-limiter-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['rate-limiter-service:8081']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+
+  - job_name: 'gateway-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['gateway-service:8080']
+
+  - job_name: 'abuse-detection-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['abuse-detection-service:8082']
+
+  - job_name: 'config-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['config-service:8083']
+
+  - job_name: 'kafka'
+    static_configs:
+      - targets: ['kafka-1:7071', 'kafka-2:7071', 'kafka-3:7071']
+
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+rule_files:
+  - /etc/prometheus/alerts.yml

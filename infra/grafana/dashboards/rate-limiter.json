@@ -1,0 +1,144 @@
+{
+  "title": "Distributed Rate Limiter — Operations Dashboard",
+  "uid": "rate-limiter-ops",
+  "timezone": "browser",
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "p99 Decision Latency (ms)",
+      "description": "Alert if > 5ms for 2+ consecutive minutes",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(rate_limit_decision_latency_seconds_bucket[1m])) by (le, path))",
+          "legendFormat": "p99 {{path}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(rate_limit_decision_latency_seconds_bucket[1m])) by (le, path))",
+          "legendFormat": "p95 {{path}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {"thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "yellow", "value": 2},
+            {"color": "red", "value": 5}
+          ]}}
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "429 Rate by Tenant (RPS)",
+      "description": "Spike > 10x baseline = config bug or real attack",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(rate_limit_decisions_total{result='deny'}[1m])) by (tenant)",
+          "legendFormat": "{{tenant}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Circuit Breaker State",
+      "description": "0=CLOSED(normal) 1=OPEN(Redis down!) 2=HALF_OPEN",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 8, "w": 6, "h": 4},
+      "targets": [
+        {
+          "expr": "resilience4j_circuitbreaker_state{name='redis-rate-limiter'}",
+          "legendFormat": "CB State"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "CLOSED", "color": "green"}}},
+            {"type": "value", "options": {"1": {"text": "OPEN — PAGE ON-CALL", "color": "red"}}},
+            {"type": "value", "options": {"2": {"text": "HALF-OPEN", "color": "yellow"}}}
+          ]
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Kafka Consumer Lag — rate-events",
+      "description": ">10K = alert | >100K = degraded mode activates",
+      "type": "timeseries",
+      "gridPos": {"x": 6, "y": 8, "w": 12, "h": 4},
+      "targets": [
+        {
+          "expr": "kafka_consumer_group_lag{topic='rate-events', group='abuse-detection-group'}",
+          "legendFormat": "Consumer Lag"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {"thresholds": {"steps": [
+            {"color": "green", "value": null},
+            {"color": "yellow", "value": 10000},
+            {"color": "red", "value": 100000}
+          ]}}
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Abuse Signals Detected",
+      "description": "Breakdown by type and severity",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(abuse_signals_total[5m])) by (type, severity)",
+          "legendFormat": "{{type}} / {{severity}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Blocklist Size (active blocks)",
+      "description": "Growing fast = abuse spike in progress",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 12, "w": 6, "h": 4},
+      "targets": [
+        {
+          "expr": "blocklist_additions_total",
+          "legendFormat": "Total Blocked"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Request Throughput by Result",
+      "description": "Overall RPS — allow vs deny",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 6},
+      "targets": [
+        {
+          "expr": "sum(rate(rate_limit_decisions_total[1m])) by (result, algorithm)",
+          "legendFormat": "{{result}} via {{algorithm}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Fallback Usage Rate",
+      "description": "% of decisions using local Caffeine cache (Redis degraded)",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 6},
+      "targets": [
+        {
+          "expr": "sum(rate(rate_limit_decisions_total{fallback='true'}[1m])) / sum(rate(rate_limit_decisions_total[1m])) * 100",
+          "legendFormat": "Fallback %"
+        }
+      ]
+    }
+  ]
+}

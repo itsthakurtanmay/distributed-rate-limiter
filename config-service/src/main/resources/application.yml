@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: config-service
+
+server:
+  port: 8083
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus,info
+
+app:
+  etcd:
+    endpoints: ${ETCD_ENDPOINTS:http://etcd:2379}

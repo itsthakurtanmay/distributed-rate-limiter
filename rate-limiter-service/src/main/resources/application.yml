@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: rate-limiter-service
+  data:
+    redis:
+      # Redis Cluster configuration
+      cluster:
+        nodes:
+          - redis-node-1:7001
+          - redis-node-2:7002
+          - redis-node-3:7003
+          - redis-node-4:7004
+          - redis-node-5:7005
+          - redis-node-6:7006
+        max-redirects: 3
+      timeout: 200ms         # Connection timeout — must be << p99 budget
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 8
+          min-idle: 2
+          max-wait: 100ms
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus,info,circuitbreakers
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: ${spring.application.name}
+      region: ${REGION:us-east-1}
+
+# Resilience4j circuit breaker configuration
+resilience4j:
+  circuitbreaker:
+    instances:
+      redis-rate-limiter:
+        # Opens after 5 failures in a 10s sliding window
+        failure-rate-threshold: 50
+        slow-call-rate-threshold: 80
+        slow-call-duration-threshold: 5ms
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-exceptions:
+          - org.springframework.data.redis.RedisConnectionFailureException
+          - io.lettuce.core.RedisConnectionException
+          - java.util.concurrent.TimeoutException
+
+logging:
+  level:
+    com.ratelimiter: DEBUG
+    io.github.resilience4j: INFO
+  pattern:
+    console: '{"timestamp":"%d{ISO8601}","level":"%p","service":"rate-limiter","logger":"%c{1}","message":"%m"}%n'
+
+app:
+  region: ${REGION:us-east-1}
+  # Regional traffic fraction for multi-region partitioning
+  # regional_limit = global_limit * regional_fraction * 1.2 (safety factor)
+  regional-traffic-fraction: 0.5
